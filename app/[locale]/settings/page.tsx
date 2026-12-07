@@ -2,7 +2,7 @@
 
 import { useSession } from 'next-auth/react';
 import { useRouter } from '@/i18n/navigation';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslations } from 'next-intl';
 import Sidebar, { MobileMenuButton } from '@/components/Sidebar';
 import Button from '@/components/ui/Button';
@@ -143,6 +143,23 @@ export default function SettingsPage() {
       setHasCheckoutCancelledParam(true);
     }
   }, []);
+
+  // Email/popup deep link: /settings?checkout=standard|pro&cycle=monthly|annual&promo=CODE
+  // Starts checkout straight away so users go email -> Stripe in one click.
+  const deepLinkHandled = useRef(false);
+  useEffect(() => {
+    if (deepLinkHandled.current || status !== 'authenticated') return;
+    const params = new URLSearchParams(window.location.search);
+    const plan = params.get('checkout');
+    if (plan !== 'standard' && plan !== 'pro') return;
+    if ((session?.user as any)?.plan && (session?.user as any)?.plan !== 'free') return;
+    deepLinkHandled.current = true;
+    const cycle = params.get('cycle') === 'annual' ? 'annual' : 'monthly';
+    const promo = params.get('promo') || undefined;
+    window.history.replaceState({}, '', window.location.pathname);
+    handleUpgrade(plan, undefined, { billingCycle: cycle, promoCode: promo });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [status, session]);
 
   // Refresh session when coming back from payment success
   useEffect(() => {
@@ -306,7 +323,11 @@ export default function SettingsPage() {
     }
   };
 
-  const handleUpgrade = async (planType: PlanType, paymentMethod?: 'wise' | 'stripe') => {
+  const handleUpgrade = async (
+    planType: PlanType,
+    paymentMethod?: 'wise' | 'stripe',
+    overrides?: { billingCycle?: 'monthly' | 'annual'; promoCode?: string }
+  ) => {
     if (planType === 'free' || planType === 'team') return;
 
     // For Wise regions, show payment method selector if no method chosen yet
@@ -320,13 +341,18 @@ export default function SettingsPage() {
 
     try {
       // Determine billing cycle based on toggle state
-      const billingCycle = isAnnual ? 'annual' : 'monthly';
+      const billingCycle = overrides?.billingCycle ?? (isAnnual ? 'annual' : 'monthly');
 
       // Create checkout session
       const response = await fetch('/api/payment/create-checkout-session', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ billingCycle, planType, ...(paymentMethod && { paymentMethod }) }),
+        body: JSON.stringify({
+          billingCycle,
+          planType,
+          ...(paymentMethod && { paymentMethod }),
+          ...(overrides?.promoCode && { promoCode: overrides.promoCode }),
+        }),
       });
 
       if (response.ok) {
@@ -423,8 +449,7 @@ export default function SettingsPage() {
           setShowActive37Popup(false);
         }}
         onUpgrade={() => {
-          // User will be redirected to settings where they can upgrade
-          // The discount code ACTIVE37 will be visible/mentioned in checkout
+          handleUpgrade('pro', undefined, { billingCycle: 'monthly', promoCode: 'ACTIVE37' });
         }}
         activeDays={active37Eligibility?.activeDays || 0}
       />

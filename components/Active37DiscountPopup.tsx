@@ -1,6 +1,5 @@
 'use client';
 
-import { useRouter } from '@/i18n/navigation';
 import { useTranslations } from 'next-intl';
 import { X, Gift, ArrowRight, Sparkles } from 'lucide-react';
 import Button from '@/components/ui/Button';
@@ -23,7 +22,6 @@ export default function Active37DiscountPopup({
   onUpgrade,
   activeDays = 0,
 }: Active37DiscountPopupProps) {
-  const router = useRouter();
   const t = useTranslations('components.active37Popup');
 
   if (!isOpen) return null;
@@ -31,7 +29,6 @@ export default function Active37DiscountPopup({
   const handleUpgrade = () => {
     onUpgrade();
     onClose();
-    router.push('/settings');
   };
 
   return (

@@ -6,7 +6,10 @@ export type EngagementCohort =
   | 'almost_activated'
   | 'going_idle'
   | 'win_back'
-  | 'paid_feedback';
+  | 'paid_feedback'
+  | 'upgrade_value'
+  | 'upgrade_offer'
+  | 'upgrade_last_call';
 
 export interface IEmailLog {
   _id?: mongoose.Types.ObjectId;
@@ -29,7 +32,7 @@ const EmailLogSchema = new Schema<IEmailLog>(
     },
     cohort: {
       type: String,
-      enum: ['ghost_signup', 'stuck_starter', 'almost_activated', 'going_idle', 'win_back', 'paid_feedback'],
+      enum: ['ghost_signup', 'stuck_starter', 'almost_activated', 'going_idle', 'win_back', 'paid_feedback', 'upgrade_value', 'upgrade_offer', 'upgrade_last_call'],
       required: true,
     },
     sentAt: {

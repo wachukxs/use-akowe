@@ -209,7 +209,8 @@ export default function DashboardPage() {
         }}
         onUpgrade={() => {
           setShowActive37Popup(false);
-          setShowUpgradeModal(true);
+          // Straight to Pro monthly checkout with ACTIVE37 pre-applied (settings deep link handles Wise regions)
+          router.push('/settings?checkout=pro&cycle=monthly&promo=ACTIVE37');
         }}
         activeDays={active37Eligibility?.activeDays || 0}
       />
