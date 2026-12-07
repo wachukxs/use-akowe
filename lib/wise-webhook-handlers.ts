@@ -234,14 +234,38 @@ async function resolveWiseTransferMatch(transfer: WiseTransferDetails): Promise<
     return { user: null, matchedSku: null, matchedReference: null };
   }
 
-  const tolerance = 0.02;
-  const matchingSkus = (Object.keys(WISE_SKU_USD_TARGET) as WisePaymentLinkSku[]).filter(
-    (sku) => Math.abs(WISE_SKU_USD_TARGET[sku] - usd) <= tolerance
-  );
+  // The received amount can be slightly BELOW the list price (Wise fees taken from the payment),
+  // so accept up to ~10% under and 2% over. The price bands of the four SKUs do not overlap.
+  const matchingSkus = (Object.keys(WISE_SKU_USD_TARGET) as WisePaymentLinkSku[]).filter((sku) => {
+    const price = WISE_SKU_USD_TARGET[sku];
+    return usd >= price * 0.9 && usd <= price * 1.02;
+  });
   if (matchingSkus.length !== 1) {
     return { user: null, matchedSku: null, matchedReference: null };
   }
   const sku = matchingSkus[0];
+
+  // Prefer pending checkout attempts (7-day window): the transfer reference may not carry our
+  // AKW- reference for payment links, so a unique pending attempt for this SKU is the best signal.
+  // If several users are pending for the same SKU we deliberately do NOT guess — it stays
+  // unmatched and is recorded for manual reconciliation (scripts/wise-reconcile.mjs).
+  const attempts = await WiseCheckoutAttempt.find({
+    status: 'pending',
+    sku,
+    createdAt: { $gte: new Date(Date.now() - 7 * 24 * 60 * 60 * 1000) },
+  })
+    .sort({ createdAt: -1 })
+    .limit(3)
+    .lean();
+  const attemptUserIds = new Set(attempts.map((a) => String(a.userId)));
+  if (attemptUserIds.size === 1) {
+    const a = attempts[0];
+    const u = await User.findById(a.userId);
+    if (u) return { user: u, matchedSku: sku, matchedReference: a.reference };
+  }
+  if (attemptUserIds.size > 1) {
+    return { user: null, matchedSku: null, matchedReference: null };
+  }
 
   const since = new Date(Date.now() - 72 * 60 * 60 * 1000);
   const pending = await User.find({
@@ -419,9 +443,10 @@ export async function processWiseTransferForPayment(
   mode: 'transfer_completed' | 'balance_credit'
 ): Promise<{ ok: boolean; result?: string }> {
   const tid = typeof transferId === 'string' ? transferId : String(transferId);
+  // NOTE: the dedupe receipt is claimed only right before we upgrade a user (below). Claiming it up
+  // front used to swallow every later event for a transfer whenever the first one was not yet
+  // payable, the Wise API call failed, or no user matched — making the payment unrecoverable.
   const dedupeKey = `transfer:upgrade:${tid}`;
-  const isNew = await recordWiseDedupe(dedupeKey, eventType);
-  if (!isNew) return { ok: true, result: 'duplicate' };
 
   const transfer = await wiseGetTransfer(tid);
   if (!transfer) return { ok: true, result: 'no_transfer_api' };
@@ -451,6 +476,15 @@ export async function processWiseTransferForPayment(
   }
 
   const transferNumericId = typeof transfer.id === 'number' ? transfer.id : Number(transfer.id);
+
+  // Already applied for this transfer (webhook retry or the other event type)?
+  if (Number.isFinite(transferNumericId) && user.wisePurchaseTransferId === transferNumericId) {
+    return { ok: true, result: 'duplicate' };
+  }
+  // Atomic claim so two simultaneous deliveries cannot both extend the subscription.
+  const claimed = await recordWiseDedupe(dedupeKey, eventType);
+  if (!claimed) return { ok: true, result: 'duplicate' };
+
   if (match.matchedSku) {
     const pb = planBillingFromWiseSku(match.matchedSku);
     user.wisePendingSku = match.matchedSku;
@@ -460,10 +494,16 @@ export async function processWiseTransferForPayment(
       user.wisePaymentReference = match.matchedReference;
     }
   }
-  const out = await applyWisePaymentUpgrade(
-    user,
-    Number.isFinite(transferNumericId) ? { transferId: transferNumericId } : undefined
-  );
+  let out: 'upgraded' | 'team';
+  try {
+    out = await applyWisePaymentUpgrade(
+      user,
+      Number.isFinite(transferNumericId) ? { transferId: transferNumericId } : undefined
+    );
+  } catch (err) {
+    await WiseWebhookReceipt.deleteOne({ dedupeKey }).catch(() => {});
+    throw err;
+  }
   if (Number.isFinite(transferNumericId)) {
     await WiseCheckoutAttempt.updateMany(
       {
