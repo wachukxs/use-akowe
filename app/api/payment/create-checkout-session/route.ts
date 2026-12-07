@@ -24,6 +24,10 @@ export async function POST(request: NextRequest) {
 
     const body = await request.json();
     const { billingCycle, planType = 'pro', paymentMethod } = body;
+    const promoCode: string | undefined =
+      typeof body.promoCode === 'string' && /^[A-Za-z0-9_-]{3,32}$/.test(body.promoCode)
+        ? body.promoCode.toUpperCase()
+        : undefined;
 
     if (!billingCycle || !['monthly', 'annual'].includes(billingCycle)) {
       return NextResponse.json(
@@ -127,9 +131,23 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Price ID not configured' }, { status: 500 });
     }
 
+    // Auto-apply a promo code (e.g. ACTIVE37 from emails/popups) so users don't have to type it.
+    // Stripe forbids combining `discounts` with `allow_promotion_codes`.
+    let promotionCodeId: string | undefined;
+    if (promoCode) {
+      try {
+        const found = await stripe.promotionCodes.list({ code: promoCode, active: true, limit: 1 });
+        promotionCodeId = found.data[0]?.id;
+      } catch (err) {
+        console.warn('Promo code lookup failed, falling back to manual entry:', err);
+      }
+    }
+
     const checkoutSession = await stripe.checkout.sessions.create({
       customer: customerId,
-      allow_promotion_codes: true,
+      ...(promotionCodeId
+        ? { discounts: [{ promotion_code: promotionCodeId }] }
+        : { allow_promotion_codes: true }),
       payment_method_types: ['card'],
       line_items: [
         {

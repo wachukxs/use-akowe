@@ -12,10 +12,13 @@ import {
   sendGoingIdleEmail,
   sendWinBackEmail,
   sendFeedbackRequestEmail,
+  sendUpgradeValueEmail,
+  sendUpgradeOfferEmail,
+  sendUpgradeLastCallEmail,
 } from '@/lib/email';
 import { getSuppressedEmails, suppressEmail } from '@/lib/email-suppression';
 
-const MAX_PER_COHORT = 15;
+const MAX_PER_COHORT = 25;
 const DELAY_BETWEEN_SENDS_MS = 2_000; // 2 seconds between emails to avoid SMTP rate limits
 const MAX_RUNTIME_MS = 55_000; // 55 seconds, leaving buffer for Netlify 60s timeout
 
@@ -371,6 +374,50 @@ export async function POST(request: NextRequest) {
       results.paid_feedback = await processCohort('paid_feedback', paidFeedbackCandidates, sendFeedbackRequestEmail);
     } else {
       results.paid_feedback = { sent: 0, skipped: 0, failed: 0 };
+    }
+
+    // ============================================
+    // UPGRADE COHORTS (free users who have a project and real usage)
+    //   upgrade_value:     signed up 3-7 days ago, has a project
+    //   upgrade_offer:     signed up 7-14 days ago, active, has a project -> ACTIVE37
+    //   upgrade_last_call: signed up 14-30 days ago, has a project -> ACTIVE37 reminder
+    // Each user gets each email at most once (EmailLog unique index).
+    // ============================================
+    const upgradeWindows: Array<{
+      cohort: EngagementCohort;
+      minDays: number;
+      maxDays: number;
+      fn: typeof sendUpgradeValueEmail;
+    }> = [
+      { cohort: 'upgrade_value', minDays: 3, maxDays: 7, fn: sendUpgradeValueEmail },
+      { cohort: 'upgrade_offer', minDays: 7, maxDays: 14, fn: sendUpgradeOfferEmail },
+      { cohort: 'upgrade_last_call', minDays: 14, maxDays: 30, fn: sendUpgradeLastCallEmail },
+    ];
+
+    for (const w of upgradeWindows) {
+      if (Date.now() - startTime > MAX_RUNTIME_MS) {
+        return NextResponse.json({ success: true, results, partial: true }, { status: 200 });
+      }
+      const from = new Date(now.getTime() - w.maxDays * 24 * 60 * 60 * 1000);
+      const to = new Date(now.getTime() - w.minDays * 24 * 60 * 60 * 1000);
+      const freeUsers = await User.find({ plan: 'free', createdAt: { $gte: from, $lte: to } })
+        .select('email name')
+        .lean();
+      if (freeUsers.length === 0) {
+        results[w.cohort] = { sent: 0, skipped: 0, failed: 0 };
+        continue;
+      }
+      const emails = freeUsers.map((u) => u.email);
+      const recentProjects = await Project.aggregate([
+        { $match: { userId: { $in: emails } } },
+        { $sort: { createdAt: -1 } },
+        { $group: { _id: '$userId', title: { $first: '$title' }, words: { $sum: '$wordCount' } } },
+      ]);
+      const projectMap = new Map(recentProjects.map((r: any) => [r._id, r]));
+      const candidates = freeUsers
+        .filter((u) => (projectMap.get(u.email)?.words || 0) >= 100)
+        .map((u) => ({ email: u.email, name: u.name, projectName: projectMap.get(u.email)?.title as string | undefined }));
+      results[w.cohort] = await processCohort(w.cohort, candidates, w.fn);
     }
 
     const duration = Date.now() - startTime;

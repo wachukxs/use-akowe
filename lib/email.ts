@@ -808,3 +808,139 @@ export async function sendLimitHitEmail(
 
   console.info('[email] Limit-hit email sent', { to, messageId: info.messageId });
 }
+
+
+// ============================================
+// Upgrade / conversion lifecycle emails (free users who are actually using the product)
+// ============================================
+
+function upgradeUrl(campaign: string, plan: 'standard' | 'pro', promo?: string): string {
+  const base = getBaseUrl();
+  const qs = new URLSearchParams({
+    checkout: plan,
+    cycle: 'monthly',
+    utm_source: 'email',
+    utm_medium: 'lifecycle',
+    utm_campaign: campaign,
+  });
+  if (promo) qs.set('promo', promo);
+  return `${base}/en/settings?${qs.toString()}`;
+}
+
+export async function sendUpgradeValueEmail(to: string, name: string, projectName?: string): Promise<EmailSendResult> {
+  if (!transporter) throw new Error('Email transport not configured');
+  const greeting = name || 'there';
+  const unsubUrl = getUnsubscribeUrl(to);
+  const url = upgradeUrl('upgrade_value', 'standard');
+  const project = projectName ? `"${projectName}"` : 'your project';
+
+  const info = await transporter.sendMail({
+    from: defaultFrom,
+    to,
+    subject: `Getting ${project} finished faster`,
+    headers: unsubscribeHeaders(to),
+    text: [
+      `Hi ${greeting},`,
+      '',
+      `You're making progress on ${project} — nice. The free plan caps you at 500 AI words a day, 1 plagiarism check a week and 1 project.`,
+      '',
+      'Standard ($7/month) gives you 4x the daily AI words, 10 projects and daily plagiarism checks. Pro ($12/month) removes the limits entirely.',
+      '',
+      `Upgrade in one click: ${url}`,
+      '',
+      'Cancel anytime. Just reply if you have a question.',
+      '',
+      '— Olamide from Akowe',
+      emailFooterText(unsubUrl),
+    ].join('\n'),
+    html: `
+      <p>Hi ${greeting},</p>
+      <p>You're making progress on ${project} — nice. The free plan caps you at <strong>500 AI words a day</strong>, 1 plagiarism check a week and 1 project.</p>
+      <ul>
+        <li><strong>Standard — $7/month:</strong> 4x the daily AI words, 10 projects, daily plagiarism checks.</li>
+        <li><strong>Pro — $12/month:</strong> no limits at all.</li>
+      </ul>
+      <p style="margin:20px 0;">${ctaButton(url, 'Upgrade in one click')}</p>
+      <p style="font-size:13px; color:#6b7280;">Cancel anytime. Reply to this email if you have any questions.</p>
+      <p>— Olamide from Akowe</p>
+      ${emailFooter(unsubUrl)}
+    `,
+  });
+  console.info('[email] Upgrade value email sent', { to, messageId: info.messageId });
+  return { messageId: info.messageId };
+}
+
+export async function sendUpgradeOfferEmail(to: string, name: string, projectName?: string): Promise<EmailSendResult> {
+  if (!transporter) throw new Error('Email transport not configured');
+  const greeting = name || 'there';
+  const unsubUrl = getUnsubscribeUrl(to);
+  const url = upgradeUrl('upgrade_offer', 'pro', 'ACTIVE37');
+
+  const info = await transporter.sendMail({
+    from: defaultFrom,
+    to,
+    subject: '37% off Pro for the next 3 months — for active writers',
+    headers: unsubscribeHeaders(to),
+    text: [
+      `Hi ${greeting},`,
+      '',
+      "You've been using Akowe regularly, so here's a thank-you: 37% off Pro for your first 3 months (about $7.56/month instead of $12).",
+      '',
+      'Pro gives you unlimited AI writing, unlimited plagiarism checks and paraphrasing, and unlimited projects.',
+      '',
+      `The discount is applied automatically: ${url}`,
+      '',
+      'Cancel anytime.',
+      '',
+      '— Olamide from Akowe',
+      emailFooterText(unsubUrl),
+    ].join('\n'),
+    html: `
+      <p>Hi ${greeting},</p>
+      <p>You've been using Akowe regularly, so here's a thank-you: <strong>37% off Pro for your first 3 months</strong> (about $7.56/month instead of $12).</p>
+      <p>Pro gives you unlimited AI writing, unlimited plagiarism checks and paraphrasing, and unlimited projects.</p>
+      <p style="margin:20px 0;">${ctaButton(url, 'Claim 37% off Pro')}</p>
+      <p style="font-size:13px; color:#6b7280;">Discount applied automatically at checkout. Cancel anytime.</p>
+      <p>— Olamide from Akowe</p>
+      ${emailFooter(unsubUrl)}
+    `,
+  });
+  console.info('[email] Upgrade offer email sent', { to, messageId: info.messageId });
+  return { messageId: info.messageId };
+}
+
+export async function sendUpgradeLastCallEmail(to: string, name: string, projectName?: string): Promise<EmailSendResult> {
+  if (!transporter) throw new Error('Email transport not configured');
+  const greeting = name || 'there';
+  const unsubUrl = getUnsubscribeUrl(to);
+  const url = upgradeUrl('upgrade_last_call', 'pro', 'ACTIVE37');
+
+  const info = await transporter.sendMail({
+    from: defaultFrom,
+    to,
+    subject: 'Your 37% off Pro offer is still open',
+    headers: unsubscribeHeaders(to),
+    text: [
+      `Hi ${greeting},`,
+      '',
+      'A quick reminder that your 37% off Pro offer (3 months) is still available.',
+      '',
+      `If something is stopping you from upgrading, just reply and tell me. I read every message.`,
+      '',
+      `Claim it here: ${url}`,
+      '',
+      '— Olamide from Akowe',
+      emailFooterText(unsubUrl),
+    ].join('\n'),
+    html: `
+      <p>Hi ${greeting},</p>
+      <p>A quick reminder that your <strong>37% off Pro</strong> offer (3 months) is still available.</p>
+      <p>If something is stopping you from upgrading, just reply and tell me. I read every message.</p>
+      <p style="margin:20px 0;">${ctaButton(url, 'Claim 37% off Pro')}</p>
+      <p>— Olamide from Akowe</p>
+      ${emailFooter(unsubUrl)}
+    `,
+  });
+  console.info('[email] Upgrade last-call email sent', { to, messageId: info.messageId });
+  return { messageId: info.messageId };
+}

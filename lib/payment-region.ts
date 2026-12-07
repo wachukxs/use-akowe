@@ -14,7 +14,7 @@ export function shouldUseWisePaymentLinks(request: NextRequest): boolean {
     request.headers.get('x-nf-country') ||
     '';
 
-  if (country === 'IN' || country === 'PT') return true;
+  if (country === 'IN') return true;
 
   const forced = process.env.PAYMENT_WISE_TEST_COUNTRY;
   if (forced && country === forced) return true;
